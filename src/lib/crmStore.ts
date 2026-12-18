@@ -23,6 +23,7 @@ import {
   subscribeDemoStore,
 } from './demoStore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { analyzeMessageLocally } from './offlineAnalyzer';
 import type {
   AnalysisStatus,
   AnalyzeAndRouteResponse,
@@ -955,27 +956,53 @@ export async function broadcastLeadToVendorCategory(params: {
     throw new Error('Requirement text cannot be empty before sending to vendors.');
   }
 
-  const res = await fetch('/api/vendors/broadcast-category', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      orderNumber: order.orderNumber,
-      category,
-      requirementText: cleanRequirement,
-      customerName: order.customerName,
-      urgency: order.urgency,
-      vendors: activeTargets.map((v) => ({
-        id: v.id,
-        name: v.name,
-        whatsappPhone: v.whatsappPhone,
-        webhookUrl: v.webhookUrl,
-      })),
-    }),
-  });
+  let data: CategoryBroadcastResult;
+  try {
+    const res = await fetch('/api/vendors/broadcast-category', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orderNumber: order.orderNumber,
+        category,
+        requirementText: cleanRequirement,
+        customerName: order.customerName,
+        urgency: order.urgency,
+        vendors: activeTargets.map((v) => ({
+          id: v.id,
+          name: v.name,
+          whatsappPhone: v.whatsappPhone,
+          webhookUrl: v.webhookUrl,
+        })),
+      }),
+    });
 
-  const data = (await res.json()) as CategoryBroadcastResult & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || 'Failed to broadcast requirement to vendor category.');
+    const parsed = (await res.json()) as CategoryBroadcastResult & { error?: string };
+    if (!res.ok) {
+      throw new Error(parsed.error || 'Failed to broadcast requirement to vendor category.');
+    }
+    data = parsed;
+  } catch (err) {
+    if (order.ownerId !== DEMO_UID && !isDemoId(order.id)) {
+      throw err;
+    }
+    data = {
+      category,
+      sentCount: activeTargets.length,
+      totalTargeted: activeTargets.length,
+      dispatchChannel: 'crm_auto_ledger',
+      broadcastBody: cleanRequirement,
+      dispatchNote: `Saved offline broadcast to ${activeTargets.length} vendor(s): ${activeTargets
+        .map((v) => `${v.name} (${v.whatsappPhone})`)
+        .join(', ')}.`,
+      results: activeTargets.map((v) => ({
+        vendorId: v.id,
+        vendorName: v.name,
+        whatsappPhone: v.whatsappPhone,
+        channel: 'crm_auto_ledger',
+        status: 'sent',
+        detail: `Queued offline for ${v.whatsappPhone}`,
+      })),
+    };
   }
 
   const primaryVendor = activeTargets[0];
@@ -1073,18 +1100,28 @@ export async function sendOutboundWhatsAppReply(
   const cleanBody = clampString(bodyText, 4000);
   if (!cleanBody) return;
 
-  const apiRes = await fetch('/api/whatsapp/send-message', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      toPhone: customer.phone,
-      body: cleanBody,
-    }),
-  });
+  let waMessageId = `out_${Date.now()}`;
+  try {
+    const apiRes = await fetch('/api/whatsapp/send-message', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        toPhone: customer.phone,
+        body: cleanBody,
+      }),
+    });
 
-  const apiData = (await apiRes.json()) as { waMessageId?: string; error?: string };
-  if (!apiRes.ok) {
-    throw new Error(apiData.error || 'Failed to send WhatsApp reply.');
+    const apiData = (await apiRes.json()) as { waMessageId?: string; error?: string };
+    if (!apiRes.ok) {
+      throw new Error(apiData.error || 'Failed to send WhatsApp reply.');
+    }
+    if (apiData.waMessageId) {
+      waMessageId = apiData.waMessageId;
+    }
+  } catch (err) {
+    if (uid !== DEMO_UID && !isDemoId(customer.id)) {
+      throw err;
+    }
   }
 
   if (uid === DEMO_UID || isDemoId(customer.id)) {
@@ -1100,7 +1137,7 @@ export async function sendOutboundWhatsAppReply(
       detectedNeedsSummary: '',
       detectedItems: [],
       analysisStatus: 'detected',
-      waMessageId: clampString(apiData.waMessageId || `out_${Date.now()}`, 128),
+      waMessageId: clampString(waMessageId, 128),
       createdAt: now,
     };
     const existingList = demoDb.messagesByCustomer[customer.id] || [];
@@ -1132,7 +1169,7 @@ export async function sendOutboundWhatsAppReply(
       detectedNeedsSummary: '',
       detectedItems: [],
       analysisStatus: 'detected',
-      waMessageId: clampString(apiData.waMessageId || `out_${Date.now()}`, 128),
+      waMessageId: clampString(waMessageId, 128),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -1328,41 +1365,41 @@ export async function processInboundWhatsAppMessage(params: {
     }
   }
 
-  // Call Gemini backend to detect customer needs & generate ranked vendor shortlist
-  const analyzeRes = await fetch('/api/crm/analyze-and-route', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      customerName: customerName || targetCustomer?.name || 'Customer',
-      customerPhone,
-      messageText,
-      conversationHistory,
-      vendors,
-    }),
-  });
+  // Call Gemini backend to detect customer needs & generate ranked vendor shortlist (with offline fallback in Demo Mode)
+  let analysis: AnalyzeAndRouteResponse;
+  try {
+    const analyzeRes = await fetch('/api/crm/analyze-and-route', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: customerName || targetCustomer?.name || 'Customer',
+        customerPhone,
+        messageText,
+        conversationHistory,
+        vendors,
+      }),
+    });
 
-  const analysis = (await analyzeRes.json()) as AnalyzeAndRouteResponse & { error?: string };
-  if (!analyzeRes.ok) {
+    const parsed = (await analyzeRes.json()) as AnalyzeAndRouteResponse & { error?: string };
+    if (!analyzeRes.ok) {
+      throw new Error(parsed.error || 'Failed to analyze WhatsApp message.');
+    }
+    analysis = parsed;
+  } catch (err) {
     if (isDemo) {
-      const demoDb = loadDemoDb();
-      demoDb.messagesByCustomer[customerId] = (demoDb.messagesByCustomer[customerId] || []).map((m) =>
-        m.id === messageId
-          ? {
-              ...m,
-              detectedNeedsSummary: 'Analysis paused — check Gemini API configuration',
-              analysisStatus: 'manual_review',
-            }
-          : m
-      );
-      saveDemoDb(demoDb);
+      analysis = analyzeMessageLocally({
+        customerName: customerName || targetCustomer?.name || 'Customer',
+        messageText,
+        vendors: vendors.filter((v) => v.active),
+      });
     } else {
       await updateDoc(doc(db, `customers/${customerId}/messages`, messageId), {
         detectedNeedsSummary: 'Analysis paused — check Gemini API configuration',
         detectedItems: [],
         analysisStatus: 'manual_review',
       }).catch(() => undefined);
+      throw err instanceof Error ? err : new Error('Failed to analyze WhatsApp message.');
     }
-    throw new Error(analysis.error || 'Failed to analyze WhatsApp message.');
   }
 
   const detectedItemLabels = clampStringList(

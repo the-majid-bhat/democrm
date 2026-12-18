@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import { analyzeMessageLocally } from './src/lib/offlineAnalyzer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -323,13 +324,6 @@ async function createServer() {
         return;
       }
 
-      if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'MY_GEMINI_API_KEY') {
-        res.status(503).json({
-          error: 'GEMINI_API_KEY is not configured. Please add your API key in Settings > Secrets.',
-        });
-        return;
-      }
-
       const activeVendors = vendors.filter((v) => v && v.active !== false).slice(0, 50);
       const compactVendors = activeVendors.map((v) => ({
         id: v.id,
@@ -340,6 +334,17 @@ async function createServer() {
         unitPriceAvg: v.unitPriceAvg,
         autoOrderEnabled: Boolean(v.autoOrderEnabled),
       }));
+
+      if (!process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY === 'MY_GEMINI_API_KEY') {
+        res.json(
+          analyzeMessageLocally({
+            customerName,
+            messageText,
+            vendors: compactVendors,
+          })
+        );
+        return;
+      }
 
       const historySnippet = Array.isArray(conversationHistory)
         ? conversationHistory
@@ -499,26 +504,38 @@ Analyze the customer's WhatsApp message and determine:
 
       const rawJson = interaction.output_text?.trim();
       if (!rawJson) {
-        res.status(502).json({ error: 'Unable to parse customer request right now. Please try again.' });
+        res.json(
+          analyzeMessageLocally({
+            customerName,
+            messageText,
+            vendors: compactVendors,
+          })
+        );
         return;
       }
 
       const parsed = JSON.parse(rawJson);
       res.json(parsed);
     } catch (error) {
-      console.error('Gemini analyze-and-route failed:', error);
+      console.warn('Gemini analyze-and-route unavailable; using offline parser fallback:', error);
+      const { customerName, messageText, vendors } = req.body as {
+        customerName?: string;
+        messageText?: string;
+        vendors?: VendorInput[];
+      };
+      if (typeof messageText === 'string' && messageText.trim() && Array.isArray(vendors)) {
+        const activeVendors = vendors.filter((v) => v && v.active !== false).slice(0, 50);
+        res.json(
+          analyzeMessageLocally({
+            customerName,
+            messageText,
+            vendors: activeVendors,
+          })
+        );
+        return;
+      }
       const rawMessage = error instanceof Error ? error.message : 'Failed to analyze WhatsApp message.';
-      const isBusy =
-        rawMessage.includes('503') ||
-        rawMessage.includes('high demand') ||
-        rawMessage.includes('UNAVAILABLE') ||
-        rawMessage.includes('overloaded') ||
-        rawMessage.includes('timed out');
-      res.status(isBusy ? 503 : 500).json({
-        error: isBusy
-          ? 'The AI routing service is temporarily busy. Please try again in a few seconds.'
-          : rawMessage,
-      });
+      res.status(500).json({ error: rawMessage });
     }
   });
 
