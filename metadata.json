@@ -1,0 +1,6 @@
+{
+  "name": "RelayDesk",
+  "description": "WhatsApp-integrated CRM with automatic customer need detection, vendor matching, and automated purchase order dispatch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

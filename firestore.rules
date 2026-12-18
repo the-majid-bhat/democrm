@@ -1,0 +1,384 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidStringList(arr, maxItems, maxItemLen) {
+      return arr is list
+        && arr.size() <= maxItems
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() >= 1 && arr[0].size() <= maxItemLen));
+    }
+
+    function ownsCustomer(customerId) {
+      return exists(/databases/$(database)/documents/customers/$(customerId))
+        && get(/databases/$(database)/documents/customers/$(customerId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsVendor(vendorId) {
+      return exists(/databases/$(database)/documents/vendors/$(vendorId))
+        && get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'phone', 'company', 'segment',
+          'lastMessagePreview', 'lastMessageAt', 'unreadCount',
+          'totalOrders', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'phone', 'company', 'segment',
+          'lastMessagePreview', 'lastMessageAt', 'unreadCount',
+          'totalOrders', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.phone, 3, 32)
+        && isBoundedString(data.company, 0, 120)
+        && data.segment in ['Enterprise', 'Retail', 'Wholesale', 'VIP', 'Standard']
+        && isBoundedString(data.lastMessagePreview, 0, 500)
+        && data.lastMessageAt is timestamp
+        && data.unreadCount is int && data.unreadCount >= 0 && data.unreadCount <= 10000
+        && data.totalOrders is int && data.totalOrders >= 0 && data.totalOrders <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, customerId) {
+      return data.keys().hasAll([
+          'ownerId', 'customerId', 'direction', 'senderName', 'body',
+          'detectedNeedsSummary', 'detectedItems', 'analysisStatus',
+          'waMessageId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'customerId', 'direction', 'senderName', 'body',
+          'detectedNeedsSummary', 'detectedItems', 'analysisStatus',
+          'waMessageId', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.customerId)
+        && data.customerId == customerId
+        && data.direction in ['inbound', 'outbound']
+        && isBoundedString(data.senderName, 1, 120)
+        && isBoundedString(data.body, 1, 4000)
+        && isBoundedString(data.detectedNeedsSummary, 0, 1000)
+        && isValidStringList(data.detectedItems, 15, 200)
+        && data.analysisStatus in ['pending', 'detected', 'ordered', 'manual_review']
+        && isBoundedString(data.waMessageId, 0, 128)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'category', 'whatsappPhone', 'email',
+          'webhookUrl', 'catalogItems', 'leadTimeHours', 'unitPriceAvg',
+          'autoOrderEnabled', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'category', 'whatsappPhone', 'email',
+          'webhookUrl', 'catalogItems', 'leadTimeHours', 'unitPriceAvg',
+          'autoOrderEnabled', 'active', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.category, 1, 80)
+        && isBoundedString(data.whatsappPhone, 3, 32)
+        && isBoundedString(data.email, 0, 160)
+        && isBoundedString(data.webhookUrl, 0, 300)
+        && isValidStringList(data.catalogItems, 30, 120)
+        && data.leadTimeHours is number && data.leadTimeHours >= 1 && data.leadTimeHours <= 720
+        && data.unitPriceAvg is number && data.unitPriceAvg >= 0 && data.unitPriceAvg <= 1000000
+        && data.autoOrderEnabled is bool
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPurchaseOrder(data) {
+      return data.keys().hasAll([
+          'ownerId', 'orderNumber', 'customerId', 'customerName', 'customerPhone',
+          'vendorId', 'vendorName', 'vendorPhone', 'sourceMessageId', 'itemSummary',
+          'quantity', 'unit', 'estimatedTotal', 'urgency', 'matchedVendorNames',
+          'matchReason', 'dispatchChannel', 'dispatchNote', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderNumber', 'customerId', 'customerName', 'customerPhone',
+          'vendorId', 'vendorName', 'vendorPhone', 'sourceMessageId', 'itemSummary',
+          'quantity', 'unit', 'estimatedTotal', 'urgency', 'matchedVendorNames',
+          'matchReason', 'dispatchChannel', 'dispatchNote', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.orderNumber, 3, 40)
+        && isValidId(data.customerId)
+        && isBoundedString(data.customerName, 1, 120)
+        && isBoundedString(data.customerPhone, 3, 32)
+        && isValidId(data.vendorId)
+        && isBoundedString(data.vendorName, 1, 120)
+        && isBoundedString(data.vendorPhone, 3, 32)
+        && isBoundedString(data.sourceMessageId, 0, 128)
+        && isBoundedString(data.itemSummary, 1, 500)
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 1000000
+        && isBoundedString(data.unit, 1, 40)
+        && data.estimatedTotal is number && data.estimatedTotal >= 0 && data.estimatedTotal <= 10000000
+        && data.urgency in ['standard', 'priority', 'urgent']
+        && isValidStringList(data.matchedVendorNames, 10, 120)
+        && isBoundedString(data.matchReason, 0, 500)
+        && data.dispatchChannel in ['whatsapp_cloud', 'vendor_webhook', 'crm_auto_ledger', 'manual']
+        && isBoundedString(data.dispatchNote, 0, 500)
+        && data.status in ['draft', 'ordered', 'confirmed', 'delivered', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrmSettings(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'businessName', 'whatsappDisplayNumber',
+          'autoDispatchEnabled', 'notifyCustomerOnOrder',
+          'autoApprovalMaxAmount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'businessName', 'whatsappDisplayNumber',
+          'autoDispatchEnabled', 'notifyCustomerOnOrder',
+          'autoApprovalMaxAmount', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && userId == request.auth.uid
+        && isBoundedString(data.businessName, 1, 120)
+        && isBoundedString(data.whatsappDisplayNumber, 0, 32)
+        && data.autoDispatchEnabled is bool
+        && data.notifyCustomerOnOrder is bool
+        && data.autoApprovalMaxAmount is number && data.autoApprovalMaxAmount >= 0 && data.autoApprovalMaxAmount <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'ownerId', 'dmNumber', 'invoiceDate', 'customerId', 'orderId',
+          'sellerName', 'sellerGstin', 'sellerDealsIn', 'jurisdiction',
+          'buyerBillTo', 'buyerPhone', 'consigneeShipTo', 'despatchFrom',
+          'vehicleNo', 'transport', 'items', 'loadingCharge', 'freightCharge',
+          'subTotal', 'grandTotal', 'totalWeight', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dmNumber', 'invoiceDate', 'customerId', 'orderId',
+          'sellerName', 'sellerGstin', 'sellerDealsIn', 'jurisdiction',
+          'buyerBillTo', 'buyerPhone', 'consigneeShipTo', 'despatchFrom',
+          'vehicleNo', 'transport', 'items', 'loadingCharge', 'freightCharge',
+          'subTotal', 'grandTotal', 'totalWeight', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isBoundedString(data.dmNumber, 1, 40)
+        && isBoundedString(data.invoiceDate, 1, 32)
+        && isBoundedString(data.customerId, 0, 128)
+        && isBoundedString(data.orderId, 0, 128)
+        && isBoundedString(data.sellerName, 1, 120)
+        && isBoundedString(data.sellerGstin, 0, 40)
+        && isBoundedString(data.sellerDealsIn, 0, 200)
+        && isBoundedString(data.jurisdiction, 0, 120)
+        && isBoundedString(data.buyerBillTo, 1, 160)
+        && isBoundedString(data.buyerPhone, 0, 32)
+        && isBoundedString(data.consigneeShipTo, 0, 200)
+        && isBoundedString(data.despatchFrom, 0, 160)
+        && isBoundedString(data.vehicleNo, 0, 40)
+        && isBoundedString(data.transport, 0, 120)
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 40
+        && data.loadingCharge is number && data.loadingCharge >= 0 && data.loadingCharge <= 10000000
+        && data.freightCharge is number && data.freightCharge >= 0 && data.freightCharge <= 10000000
+        && data.subTotal is number && data.subTotal >= 0 && data.subTotal <= 100000000
+        && data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 100000000
+        && data.totalWeight is number && data.totalWeight >= 0 && data.totalWeight <= 10000000
+        && data.status in ['draft', 'issued', 'paid', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /customers/{customerId} {
+      allow get: if isSignedIn() && isValidId(customerId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(customerId)
+        && existing().ownerId == request.auth.uid
+        && isValidCustomer(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageAt', 'unreadCount', 'totalOrders', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'company', 'segment', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['unreadCount', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(customerId) && existing().ownerId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(customerId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid
+          && ownsCustomer(customerId);
+
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && ownsCustomer(customerId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(customerId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), customerId)
+          && incoming().createdAt == request.time
+          && ownsCustomer(customerId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(customerId)
+          && isValidId(messageId)
+          && existing().ownerId == request.auth.uid
+          && isValidMessage(incoming(), customerId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().customerId == existing().customerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['detectedNeedsSummary', 'detectedItems', 'analysisStatus'])
+          && ownsCustomer(customerId);
+
+        allow delete: if false;
+      }
+    }
+
+    match /vendors/{vendorId} {
+      allow get: if isSignedIn() && isValidId(vendorId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(vendorId)
+        && isValidVendor(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(vendorId)
+        && existing().ownerId == request.auth.uid
+        && isValidVendor(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'whatsappPhone', 'email', 'webhookUrl', 'catalogItems', 'leadTimeHours', 'unitPriceAvg', 'autoOrderEnabled', 'active', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['autoOrderEnabled', 'active', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(vendorId) && existing().ownerId == request.auth.uid;
+    }
+
+    match /purchaseOrders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidPurchaseOrder(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && ownsCustomer(incoming().customerId)
+        && ownsVendor(incoming().vendorId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && existing().ownerId == request.auth.uid
+        && !(existing().status in ['delivered', 'cancelled'])
+        && isValidPurchaseOrder(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && ownsVendor(incoming().vendorId)
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'dispatchChannel', 'dispatchNote', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['vendorId', 'vendorName', 'vendorPhone', 'itemSummary', 'matchedVendorNames', 'status', 'dispatchChannel', 'dispatchNote', 'estimatedTotal', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    match /crmSettings/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidCrmSettings(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && existing().ownerId == request.auth.uid
+        && isValidCrmSettings(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'whatsappDisplayNumber', 'autoDispatchEnabled', 'notifyCustomerOnOrder', 'autoApprovalMaxAmount', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isSignedIn() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(invoiceId)
+        && isValidInvoice(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(invoiceId)
+        && existing().ownerId == request.auth.uid
+        && isValidInvoice(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser() && isValidId(invoiceId) && existing().ownerId == request.auth.uid;
+    }
+  }
+}

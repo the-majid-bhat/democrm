@@ -1,0 +1,164 @@
+{
+  "entities": {
+    "Customer": {
+      "title": "Customer",
+      "description": "CRM customer contact linked to an inbound WhatsApp phone number.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "company": { "type": "string", "maxLength": 120 },
+        "segment": { "type": "string", "enum": ["Enterprise", "Retail", "Wholesale", "VIP", "Standard"] },
+        "lastMessagePreview": { "type": "string", "maxLength": 500 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadCount": { "type": "integer" },
+        "totalOrders": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "phone", "company", "segment", "lastMessagePreview", "lastMessageAt", "unreadCount", "totalOrders", "createdAt", "updatedAt"]
+    },
+    "WhatsAppMessage": {
+      "title": "WhatsAppMessage",
+      "description": "Inbound or outbound WhatsApp message with AI-detected procurement needs.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "detectedNeedsSummary": { "type": "string", "maxLength": 1000 },
+        "detectedItems": { "type": "array" },
+        "analysisStatus": { "type": "string", "enum": ["pending", "detected", "ordered", "manual_review"] },
+        "waMessageId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "customerId", "direction", "senderName", "body", "detectedNeedsSummary", "detectedItems", "analysisStatus", "waMessageId", "createdAt"]
+    },
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Approved supplier in the CRM vendor directory with catalog items and WhatsApp/webhook ordering endpoints.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "whatsappPhone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 160 },
+        "webhookUrl": { "type": "string", "maxLength": 300 },
+        "catalogItems": { "type": "array" },
+        "leadTimeHours": { "type": "number" },
+        "unitPriceAvg": { "type": "number" },
+        "autoOrderEnabled": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "category", "whatsappPhone", "email", "webhookUrl", "catalogItems", "leadTimeHours", "unitPriceAvg", "autoOrderEnabled", "active", "createdAt", "updatedAt"]
+    },
+    "PurchaseOrder": {
+      "title": "PurchaseOrder",
+      "description": "Automated vendor purchase order generated from a customer WhatsApp request.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "customerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "vendorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "vendorPhone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "sourceMessageId": { "type": "string", "maxLength": 128 },
+        "itemSummary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "quantity": { "type": "number" },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "estimatedTotal": { "type": "number" },
+        "urgency": { "type": "string", "enum": ["standard", "priority", "urgent"] },
+        "matchedVendorNames": { "type": "array" },
+        "matchReason": { "type": "string", "maxLength": 500 },
+        "dispatchChannel": { "type": "string", "enum": ["whatsapp_cloud", "vendor_webhook", "crm_auto_ledger", "manual"] },
+        "dispatchNote": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["draft", "ordered", "confirmed", "delivered", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orderNumber", "customerId", "customerName", "customerPhone", "vendorId", "vendorName", "vendorPhone", "sourceMessageId", "itemSummary", "quantity", "unit", "estimatedTotal", "urgency", "matchedVendorNames", "matchReason", "dispatchChannel", "dispatchNote", "status", "createdAt", "updatedAt"]
+    },
+    "CrmSettings": {
+      "title": "CrmSettings",
+      "description": "Workspace automation settings for WhatsApp auto-detection and vendor auto-ordering.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "whatsappDisplayNumber": { "type": "string", "maxLength": 32 },
+        "autoDispatchEnabled": { "type": "boolean" },
+        "notifyCustomerOnOrder": { "type": "boolean" },
+        "autoApprovalMaxAmount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "businessName", "whatsappDisplayNumber", "autoDispatchEnabled", "notifyCustomerOnOrder", "autoApprovalMaxAmount", "updatedAt"]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "Delivery challan / deal invoice generated for a customer.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dmNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "invoiceDate": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sellerGstin": { "type": "string", "maxLength": 40 },
+        "sellerDealsIn": { "type": "string", "maxLength": 200 },
+        "jurisdiction": { "type": "string", "maxLength": 120 },
+        "buyerBillTo": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "buyerPhone": { "type": "string", "maxLength": 32 },
+        "consigneeShipTo": { "type": "string", "maxLength": 200 },
+        "despatchFrom": { "type": "string", "maxLength": 160 },
+        "vehicleNo": { "type": "string", "maxLength": 40 },
+        "transport": { "type": "string", "maxLength": 120 },
+        "items": { "type": "array" },
+        "loadingCharge": { "type": "number" },
+        "freightCharge": { "type": "number" },
+        "subTotal": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "totalWeight": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "issued", "paid", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "dmNumber", "invoiceDate", "customerId", "orderId", "sellerName", "sellerGstin", "sellerDealsIn", "jurisdiction", "buyerBillTo", "buyerPhone", "consigneeShipTo", "despatchFrom", "vehicleNo", "transport", "items", "loadingCharge", "freightCharge", "subTotal", "grandTotal", "totalWeight", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Private customer records owned by the authenticated CRM user."
+    },
+    "/customers/{customerId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/WhatsAppMessage" },
+      "description": "WhatsApp message thread belonging to a customer record."
+    },
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Approved vendor directory and catalog items owned by the authenticated CRM user."
+    },
+    "/purchaseOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PurchaseOrder" },
+      "description": "Automated vendor purchase orders linked to customers and vendors."
+    },
+    "/crmSettings/{userId}": {
+      "schema": { "$ref": "#/entities/CrmSettings" },
+      "description": "Automation preferences for the authenticated CRM user."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Customer deal invoices / delivery memos owned by the authenticated CRM user."
+    }
+  }
+}
