@@ -47,6 +47,11 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/vendors/$(vendorId)).data.ownerId == request.auth.uid;
     }
 
+    function ownsPurchaseOrder(orderId) {
+      return exists(/databases/$(database)/documents/purchaseOrders/$(orderId))
+        && get(/databases/$(database)/documents/purchaseOrders/$(orderId)).data.ownerId == request.auth.uid;
+    }
+
     function isValidCustomer(data) {
       return data.keys().hasAll([
           'ownerId', 'name', 'phone', 'company', 'segment',
@@ -227,6 +232,32 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidVendorQuote(data, orderId) {
+      return data.keys().hasAll([
+          'ownerId', 'orderId', 'vendorId', 'vendorName', 'vendorPhone',
+          'direction', 'quotedPrice', 'deliveryTime', 'messageText',
+          'selected', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'orderId', 'vendorId', 'vendorName', 'vendorPhone',
+          'direction', 'quotedPrice', 'deliveryTime', 'messageText',
+          'selected', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.orderId)
+        && data.orderId == orderId
+        && isValidId(data.vendorId)
+        && isBoundedString(data.vendorName, 1, 120)
+        && isBoundedString(data.vendorPhone, 3, 32)
+        && data.direction in ['inbound_quote', 'outbound_reply']
+        && data.quotedPrice is number && data.quotedPrice >= 0 && data.quotedPrice <= 100000000
+        && isBoundedString(data.deliveryTime, 0, 80)
+        && isBoundedString(data.messageText, 1, 2000)
+        && data.selected is bool
+        && data.createdAt is timestamp;
+    }
+
     match /customers/{customerId} {
       allow get: if isSignedIn() && isValidId(customerId) && existing().ownerId == request.auth.uid;
       allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
@@ -338,6 +369,38 @@ service cloud.firestore {
         );
 
       allow delete: if false;
+
+      match /vendorQuotes/{quoteId} {
+        allow get: if isSignedIn()
+          && isValidId(orderId)
+          && isValidId(quoteId)
+          && existing().ownerId == request.auth.uid
+          && ownsPurchaseOrder(orderId);
+
+        allow list: if isSignedIn()
+          && existing().ownerId == request.auth.uid
+          && ownsPurchaseOrder(orderId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(orderId)
+          && isValidId(quoteId)
+          && isValidVendorQuote(incoming(), orderId)
+          && incoming().createdAt == request.time
+          && ownsPurchaseOrder(orderId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(orderId)
+          && isValidId(quoteId)
+          && existing().ownerId == request.auth.uid
+          && isValidVendorQuote(incoming(), orderId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().orderId == existing().orderId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['selected'])
+          && ownsPurchaseOrder(orderId);
+
+        allow delete: if false;
+      }
     }
 
     match /crmSettings/{userId} {

@@ -188,3 +188,21 @@ export interface InvoiceRecord {
   updatedAt: Timestamp | null;
 }
 
+export type VendorQuoteDirection = 'inbound_quote' | 'outbound_reply';
+
+export interface VendorQuoteRecord {
+  id: string;
+  ownerId: string;
+  orderId: string;
+  vendorId: string;
+  vendorName: string;
+  vendorPhone: string;
+  direction: VendorQuoteDirection;
+  quotedPrice: number;
+  deliveryTime: string;
+  messageText: string;
+  selected: boolean;
+  createdAt: Timestamp | null;
+}
+
+

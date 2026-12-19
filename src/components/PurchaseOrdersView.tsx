@@ -2,12 +2,15 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, FileText, MessageSquare, PackageCheck, Search, Send } from 'lucide-react';
 import { broadcastLeadToVendorCategory, updatePurchaseOrderStatus } from '../lib/crmStore';
 import type { InvoiceRecord, OrderStatus, PurchaseOrderRecord, VendorRecord } from '../types/crm';
+import { LeadVendorQuotesPanel } from './LeadVendorQuotesPanel';
 import { VendorSelectorList } from './VendorSelectorList';
 
 interface PurchaseOrdersViewProps {
+  uid: string;
   orders: PurchaseOrderRecord[];
   vendors: VendorRecord[];
   invoices: InvoiceRecord[];
+  focusedOrderId?: string | null;
   onOpenCustomerChat: (customerId: string) => void;
   onCreateOrOpenInvoice: (order: PurchaseOrderRecord) => void;
 }
@@ -21,15 +24,23 @@ const STATUS_TABS: Array<{ key: 'all' | OrderStatus; label: string }> = [
 ];
 
 export function PurchaseOrdersView({
+  uid,
   orders,
   vendors,
   invoices,
+  focusedOrderId,
   onOpenCustomerChat,
   onCreateOrOpenInvoice,
 }: PurchaseOrdersViewProps) {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [search, setSearch] = useState('');
-  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(focusedOrderId || null);
+
+  useEffect(() => {
+    if (focusedOrderId) {
+      setSelectedOrderId(focusedOrderId);
+    }
+  }, [focusedOrderId]);
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedVendorIds, setSelectedVendorIds] = useState<string[]>([]);
   const [requirementText, setRequirementText] = useState('');
@@ -214,9 +225,9 @@ export function PurchaseOrdersView({
         </div>
       )}
 
-      {/* Side-by-Side Workspace: Requests List (Left) + Review & Send Panel (Right) */}
+      {/* Side-by-Side Workspace: Requests List (Left) + Lead Quotes & Send Panel (Right) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="lg:col-span-6 bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="p-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto">
               {STATUS_TABS.map((tab) => (
@@ -309,8 +320,8 @@ export function PurchaseOrdersView({
           )}
         </div>
 
-        {/* Right Sticky Panel: Compare Prices & Pick 1, Multiple, or All Vendors */}
-        <div className="lg:col-span-5 lg:sticky lg:top-20 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        {/* Right Sticky Panel: Compare Vendors, View All Vendor Quotes & Reply */}
+        <div className="lg:col-span-6 lg:sticky lg:top-20 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           {selectedOrder ? (
             <>
               <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
@@ -421,6 +432,20 @@ export function PurchaseOrdersView({
                   )}
                 </div>
               </div>
+
+              <LeadVendorQuotesPanel
+                uid={uid}
+                order={selectedOrder}
+                vendors={vendors}
+                onNotice={(msg) => {
+                  setErrorMsg(null);
+                  setSuccessMsg(msg);
+                }}
+                onError={(msg) => {
+                  setSuccessMsg(null);
+                  setErrorMsg(msg);
+                }}
+              />
             </>
           ) : (
             <div className="py-12 text-center text-xs text-slate-500">

@@ -28,6 +28,7 @@ import { SimulateMessageModal } from './components/SimulateMessageModal';
 import { VendorsView } from './components/VendorsView';
 import { WhatsAppInboxView } from './components/WhatsAppInboxView';
 import {
+  addVendorQuoteEntry,
   buildInvoiceDraftFromOrder,
   loadOrCreateCrmSettings,
   processInboundWhatsAppMessage,
@@ -73,6 +74,7 @@ function WorkspaceShell() {
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
   const [vendors, setVendors] = useState<VendorRecord[]>([]);
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderRecord[]>([]);
+  const [focusedOrderId, setFocusedOrderId] = useState<string | null>(null);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [pendingInvoiceDraft, setPendingInvoiceDraft] = useState<EditableInvoiceDraft | null>(null);
@@ -87,8 +89,8 @@ function WorkspaceShell() {
   const activeUid = user ? user.uid : DEMO_UID;
   const isDemoMode = !user;
 
-  const latestDataRef = useRef({ customers, vendors, settings, activeUid });
-  latestDataRef.current = { customers, vendors, settings, activeUid };
+  const latestDataRef = useRef({ customers, vendors, purchaseOrders, settings, activeUid });
+  latestDataRef.current = { customers, vendors, purchaseOrders, settings, activeUid };
   const processedWebhookIdsRef = useRef(new Set<string>());
 
   useEffect(() => {
@@ -172,6 +174,48 @@ function WorkspaceShell() {
 
         const state = latestDataRef.current;
         if (!state.settings) return;
+
+        // If inbound WhatsApp number belongs to a CRM vendor, route quote straight into their open enquiry/lead
+        const inboundDigits = payload.fromPhone.replace(/[^\d]/g, '');
+        const matchedVendor = inboundDigits
+          ? state.vendors.find(
+              (v) => v.active && v.whatsappPhone.replace(/[^\d]/g, '') === inboundDigits
+            )
+          : undefined;
+
+        if (matchedVendor) {
+          const openOrders = state.purchaseOrders.filter(
+            (po) => po.status !== 'delivered' && po.status !== 'cancelled'
+          );
+          const targetOrder =
+            openOrders.find(
+              (po) =>
+                po.vendorId === matchedVendor.id ||
+                po.matchedVendorNames.some((n) =>
+                  n.toLowerCase().includes(matchedVendor.name.toLowerCase())
+                )
+            ) || openOrders[0];
+
+          if (targetOrder) {
+            const priceMatch = payload.body.match(/(?:\$|rs\.?|inr|₹)?\s*(\d{2,}(?:[.,]\d{1,2})?)/i);
+            const quotedPrice = priceMatch ? Number(priceMatch[1].replace(/,/g, '')) || 0 : 0;
+            void addVendorQuoteEntry({
+              uid: state.activeUid,
+              orderId: targetOrder.id,
+              vendor: matchedVendor,
+              direction: 'inbound_quote',
+              quotedPrice,
+              deliveryTime: '',
+              messageText: payload.body,
+            }).then(() => {
+              setFocusedOrderId(targetOrder.id);
+              setToastNotice(
+                `Vendor quote from ${matchedVendor.name} added to ${targetOrder.orderNumber}.`
+              );
+            });
+            return;
+          }
+        }
 
         void processInboundWhatsAppMessage({
           uid: state.activeUid,
@@ -522,15 +566,21 @@ function WorkspaceShell() {
               settings={effectiveSettings}
               onOpenSimulateModal={() => setSimulateOpen(true)}
               onNavigateToOrders={() => setActiveTab('orders')}
+              onOpenOrderQuotes={(orderId) => {
+                setFocusedOrderId(orderId);
+                setActiveTab('orders');
+              }}
               onCreateOrOpenInvoice={handleCreateOrOpenInvoice}
             />
           )}
 
           {activeTab === 'orders' && (
             <PurchaseOrdersView
+              uid={activeUid}
               orders={purchaseOrders}
               vendors={vendors}
               invoices={invoices}
+              focusedOrderId={focusedOrderId}
               onOpenCustomerChat={(customerId) => {
                 setSelectedCustomerId(customerId);
                 setActiveTab('inbox');

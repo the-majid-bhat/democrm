@@ -40,6 +40,7 @@ interface WhatsAppInboxViewProps {
   settings: CrmSettingsRecord;
   onOpenSimulateModal: () => void;
   onNavigateToOrders: () => void;
+  onOpenOrderQuotes: (orderId: string) => void;
   onCreateOrOpenInvoice: (order: PurchaseOrderRecord) => void;
 }
 
@@ -66,6 +67,7 @@ export function WhatsAppInboxView({
   settings,
   onOpenSimulateModal,
   onNavigateToOrders,
+  onOpenOrderQuotes,
   onCreateOrOpenInvoice,
 }: WhatsAppInboxViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -690,6 +692,13 @@ export function WhatsAppInboxView({
                               </button>
                             );
                           })()}
+                          <button
+                            type="button"
+                            onClick={() => onOpenOrderQuotes(po.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors"
+                          >
+                            Quotes & Reply
+                          </button>
                         </div>
                       </>
                     )}

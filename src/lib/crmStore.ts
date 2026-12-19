@@ -38,6 +38,8 @@ import type {
   OrderStatus,
   OrderUrgency,
   PurchaseOrderRecord,
+  VendorQuoteDirection,
+  VendorQuoteRecord,
   VendorRecord,
   WhatsAppMessageRecord,
 } from '../types/crm';
@@ -250,6 +252,46 @@ export function subscribeInvoices(
       const rows: InvoiceRecord[] = snap.docs.map((d) => ({
         id: d.id,
         ...(d.data() as Omit<InvoiceRecord, 'id'>),
+      }));
+      onData(rows);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeOrderVendorQuotes(
+  uid: string,
+  orderId: string,
+  onData: (quotes: VendorQuoteRecord[]) => void
+): Unsubscribe {
+  if (uid === DEMO_UID || isDemoId(orderId)) {
+    const emit = () => {
+      const list = (loadDemoDb().vendorQuotesByOrder?.[orderId] || []).slice().sort((a, b) => {
+        const am = a.createdAt?.toMillis() ?? 0;
+        const bm = b.createdAt?.toMillis() ?? 0;
+        return am - bm;
+      });
+      onData(list);
+    };
+    emit();
+    return subscribeDemoStore(emit);
+  }
+
+  const path = `purchaseOrders/${orderId}/vendorQuotes`;
+  const q = query(
+    collection(db, path),
+    where('ownerId', '==', uid),
+    orderBy('createdAt', 'asc'),
+    limit(100)
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const rows: VendorQuoteRecord[] = snap.docs.map((d) => ({
+        id: d.id,
+        ...(d.data() as Omit<VendorQuoteRecord, 'id'>),
       }));
       onData(rows);
     },
@@ -1950,3 +1992,162 @@ export async function seedStarterWorkspace(uid: string): Promise<void> {
     updatedAt: serverTimestamp(),
   });
 }
+
+export async function addVendorQuoteEntry(params: {
+  uid: string;
+  orderId: string;
+  vendor: { id: string; name: string; whatsappPhone: string };
+  direction: VendorQuoteDirection;
+  quotedPrice?: number;
+  deliveryTime?: string;
+  messageText: string;
+}): Promise<string> {
+  const { uid, orderId, vendor, direction, messageText } = params;
+  const cleanText = clampString(messageText, 2000);
+  if (!cleanText) {
+    throw new Error('Message text is required.');
+  }
+
+  const cleanPrice = Math.max(0, Number(params.quotedPrice) || 0);
+  const cleanDelivery = clampString(params.deliveryTime, 80);
+
+  // If operator is replying directly to a vendor, dispatch via WhatsApp Cloud API (with offline/demo fallback)
+  if (direction === 'outbound_reply') {
+    try {
+      const res = await fetch('/api/whatsapp/send-message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          toPhone: vendor.whatsappPhone,
+          body: cleanText,
+        }),
+      });
+      if (!res.ok) {
+        const data = (await res.json()) as { error?: string };
+        throw new Error(data.error || 'Failed to send reply to vendor.');
+      }
+    } catch (err) {
+      if (uid !== DEMO_UID && !isDemoId(orderId)) {
+        throw err;
+      }
+    }
+  }
+
+  if (uid === DEMO_UID || isDemoId(orderId)) {
+    const demoDb = loadDemoDb();
+    const now = Timestamp.now();
+    const id = makeDemoId('vq');
+    const entry: VendorQuoteRecord = {
+      id,
+      ownerId: DEMO_UID,
+      orderId,
+      vendorId: vendor.id,
+      vendorName: clampString(vendor.name, 120),
+      vendorPhone: clampString(vendor.whatsappPhone, 32),
+      direction,
+      quotedPrice: direction === 'inbound_quote' ? cleanPrice : 0,
+      deliveryTime: direction === 'inbound_quote' ? cleanDelivery : '',
+      messageText: cleanText,
+      selected: false,
+      createdAt: now,
+    };
+    const current = demoDb.vendorQuotesByOrder || {};
+    current[orderId] = [...(current[orderId] || []), entry];
+    demoDb.vendorQuotesByOrder = current;
+    saveDemoDb(demoDb);
+    return id;
+  }
+
+  const ref = doc(collection(db, `purchaseOrders/${orderId}/vendorQuotes`));
+  const path = `purchaseOrders/${orderId}/vendorQuotes/${ref.id}`;
+  try {
+    await setDoc(ref, {
+      ownerId: uid,
+      orderId,
+      vendorId: vendor.id,
+      vendorName: clampString(vendor.name, 120),
+      vendorPhone: clampString(vendor.whatsappPhone, 32),
+      direction,
+      quotedPrice: direction === 'inbound_quote' ? cleanPrice : 0,
+      deliveryTime: direction === 'inbound_quote' ? cleanDelivery : '',
+      messageText: cleanText,
+      selected: false,
+      createdAt: serverTimestamp(),
+    });
+    return ref.id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function selectWinningVendorQuote(params: {
+  uid: string;
+  order: PurchaseOrderRecord;
+  quote: VendorQuoteRecord;
+  allOrderQuotes: VendorQuoteRecord[];
+}): Promise<void> {
+  const { uid, order, quote, allOrderQuotes } = params;
+  const nextTotal = quote.quotedPrice > 0 ? quote.quotedPrice : order.estimatedTotal;
+  const nextStatus: OrderStatus =
+    order.status === 'delivered' || order.status === 'cancelled'
+      ? order.status
+      : 'confirmed';
+  const nextNote = clampString(
+    `Selected quote from ${quote.vendorName}${quote.quotedPrice > 0 ? ` (${quote.quotedPrice})` : ''}${quote.deliveryTime ? ` · ETA: ${quote.deliveryTime}` : ''}.`,
+    500
+  );
+
+  if (uid === DEMO_UID || isDemoId(order.id)) {
+    const demoDb = loadDemoDb();
+    const now = Timestamp.now();
+    const existingList = demoDb.vendorQuotesByOrder?.[order.id] || [];
+    demoDb.vendorQuotesByOrder = {
+      ...(demoDb.vendorQuotesByOrder || {}),
+      [order.id]: existingList.map((q) => ({
+        ...q,
+        selected: q.id === quote.id,
+      })),
+    };
+    demoDb.purchaseOrders = demoDb.purchaseOrders.map((po) =>
+      po.id === order.id
+        ? {
+            ...po,
+            vendorId: quote.vendorId,
+            vendorName: clampString(quote.vendorName, 120),
+            vendorPhone: clampString(quote.vendorPhone, 32),
+            estimatedTotal: nextTotal,
+            status: nextStatus,
+            dispatchNote: nextNote,
+            updatedAt: now,
+          }
+        : po
+    );
+    saveDemoDb(demoDb);
+    return;
+  }
+
+  for (const q of allOrderQuotes) {
+    const shouldSelect = q.id === quote.id;
+    if (q.selected !== shouldSelect) {
+      await updateDoc(doc(db, `purchaseOrders/${order.id}/vendorQuotes`, q.id), {
+        selected: shouldSelect,
+      }).catch(() => undefined);
+    }
+  }
+
+  const orderPath = `purchaseOrders/${order.id}`;
+  try {
+    await updateDoc(doc(db, 'purchaseOrders', order.id), {
+      vendorId: quote.vendorId,
+      vendorName: clampString(quote.vendorName, 120),
+      vendorPhone: clampString(quote.vendorPhone, 32),
+      estimatedTotal: nextTotal,
+      status: nextStatus,
+      dispatchNote: nextNote,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, orderPath);
+  }
+}
+

@@ -133,6 +133,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "dmNumber", "invoiceDate", "customerId", "orderId", "sellerName", "sellerGstin", "sellerDealsIn", "jurisdiction", "buyerBillTo", "buyerPhone", "consigneeShipTo", "despatchFrom", "vehicleNo", "transport", "items", "loadingCharge", "freightCharge", "subTotal", "grandTotal", "totalWeight", "status", "createdAt", "updatedAt"]
+    },
+    "VendorQuote": {
+      "title": "VendorQuote",
+      "description": "Vendor quote or direct operator follow-up reply scoped to a specific customer lead / purchase order.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "vendorPhone": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "direction": { "type": "string", "enum": ["inbound_quote", "outbound_reply"] },
+        "quotedPrice": { "type": "number" },
+        "deliveryTime": { "type": "string", "maxLength": 80 },
+        "messageText": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "selected": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "orderId", "vendorId", "vendorName", "vendorPhone", "direction", "quotedPrice", "deliveryTime", "messageText", "selected", "createdAt"]
     }
   },
   "firestore": {
@@ -151,6 +170,10 @@
     "/purchaseOrders/{orderId}": {
       "schema": { "$ref": "#/entities/PurchaseOrder" },
       "description": "Automated vendor purchase orders linked to customers and vendors."
+    },
+    "/purchaseOrders/{orderId}/vendorQuotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/VendorQuote" },
+      "description": "Vendor quotes and direct operator replies linked to a customer lead."
     },
     "/crmSettings/{userId}": {
       "schema": { "$ref": "#/entities/CrmSettings" },

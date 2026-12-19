@@ -4,6 +4,7 @@ import type {
   CustomerRecord,
   InvoiceRecord,
   PurchaseOrderRecord,
+  VendorQuoteRecord,
   VendorRecord,
   WhatsAppMessageRecord,
 } from '../types/crm';
@@ -16,6 +17,7 @@ export interface DemoDatabase {
   messagesByCustomer: Record<string, WhatsAppMessageRecord[]>;
   vendors: VendorRecord[];
   purchaseOrders: PurchaseOrderRecord[];
+  vendorQuotesByOrder: Record<string, VendorQuoteRecord[]>;
   invoices: InvoiceRecord[];
   settings: CrmSettingsRecord;
 }
@@ -513,6 +515,83 @@ function buildInitialDemoData(): DemoDatabase {
     },
   ];
 
+  const vendorQuotesByOrder: Record<string, VendorQuoteRecord[]> = {
+    demo_po_4821: [
+      {
+        id: 'demo_vq_1',
+        ownerId: DEMO_UID,
+        orderId: 'demo_po_4821',
+        vendorId: v4Id,
+        vendorName: 'Pacific Brew & Pantry Wholesale',
+        vendorPhone: '+14155550184',
+        direction: 'inbound_quote',
+        quotedPrice: 1220,
+        deliveryTime: '12 hrs (Tomorrow 9 AM)',
+        messageText: 'Stock ready! Total $1,220 for 12 bags Arabica 5kg + 20 cases oat milk. Can deliver tomorrow 9 AM.',
+        selected: false,
+        createdAt: minsAgo(35),
+      },
+      {
+        id: 'demo_vq_2',
+        ownerId: DEMO_UID,
+        orderId: 'demo_po_4821',
+        vendorId: v4bId,
+        vendorName: 'Golden Gate Roasters Supply',
+        vendorPhone: '+14155550284',
+        direction: 'inbound_quote',
+        quotedPrice: 1140,
+        deliveryTime: '16 hrs (Tomorrow Afternoon)',
+        messageText: 'Best wholesale quote: $1,140 total including delivery. Fresh roast batch packed today.',
+        selected: false,
+        createdAt: minsAgo(28),
+      },
+      {
+        id: 'demo_vq_3',
+        ownerId: DEMO_UID,
+        orderId: 'demo_po_4821',
+        vendorId: v4bId,
+        vendorName: 'Golden Gate Roasters Supply',
+        vendorPhone: '+14155550284',
+        direction: 'outbound_reply',
+        quotedPrice: 0,
+        deliveryTime: '',
+        messageText: 'Can you deliver before 11 AM if we confirm right now?',
+        selected: false,
+        createdAt: minsAgo(20),
+      },
+    ],
+    demo_po_4820: [
+      {
+        id: 'demo_vq_4',
+        ownerId: DEMO_UID,
+        orderId: 'demo_po_4820',
+        vendorId: v3bId,
+        vendorName: 'IronGate Valve & Safety',
+        vendorPhone: '+14155550283',
+        direction: 'inbound_quote',
+        quotedPrice: 1290,
+        deliveryTime: 'Same day (4 PM)',
+        messageText: 'All 10 hydraulic valves + 25 gloves available in stock. Total $1,290, dispatch today at 4 PM.',
+        selected: true,
+        createdAt: minsAgo(90),
+      },
+      {
+        id: 'demo_vq_5',
+        ownerId: DEMO_UID,
+        orderId: 'demo_po_4820',
+        vendorId: v3Id,
+        vendorName: 'Vanguard Industrial MRO',
+        vendorPhone: '+14155550183',
+        direction: 'inbound_quote',
+        quotedPrice: 1380,
+        deliveryTime: '36 hrs',
+        messageText: 'We can supply for $1,380 total, dispatch in 36 hours.',
+        selected: false,
+        createdAt: minsAgo(82),
+      },
+    ],
+  };
+
   const settings: CrmSettingsRecord = {
     ownerId: DEMO_UID,
     businessName: 'RelayDesk Demo Workspace',
@@ -528,6 +607,7 @@ function buildInitialDemoData(): DemoDatabase {
     messagesByCustomer,
     vendors,
     purchaseOrders,
+    vendorQuotesByOrder,
     invoices,
     settings,
   };
@@ -558,6 +638,7 @@ export function loadDemoDb(): DemoDatabase {
       messagesByCustomer: Record<string, Array<Omit<WhatsAppMessageRecord, 'createdAt'> & { createdAt: number | null }>>;
       vendors: Array<Omit<VendorRecord, 'createdAt' | 'updatedAt'> & { createdAt: number | null; updatedAt: number | null }>;
       purchaseOrders: Array<Omit<PurchaseOrderRecord, 'createdAt' | 'updatedAt'> & { createdAt: number | null; updatedAt: number | null }>;
+      vendorQuotesByOrder?: Record<string, Array<Omit<VendorQuoteRecord, 'createdAt'> & { createdAt: number | null }>>;
       invoices?: Array<Omit<InvoiceRecord, 'createdAt' | 'updatedAt'> & { createdAt: number | null; updatedAt: number | null }>;
       settings: Omit<CrmSettingsRecord, 'updatedAt'> & { updatedAt: number | null };
     };
@@ -569,6 +650,18 @@ export function loadDemoDb(): DemoDatabase {
           updatedAt: deserializeTimestamp(inv.updatedAt),
         }))
       : buildInitialDemoData().invoices;
+
+    const hydratedVendorQuotes: Record<string, VendorQuoteRecord[]> = parsed.vendorQuotesByOrder
+      ? Object.fromEntries(
+          Object.entries(parsed.vendorQuotesByOrder).map(([oid, list]) => [
+            oid,
+            (list || []).map((q) => ({
+              ...q,
+              createdAt: deserializeTimestamp(q.createdAt),
+            })),
+          ])
+        )
+      : buildInitialDemoData().vendorQuotesByOrder;
 
     return {
       customers: parsed.customers.map((c) => ({
@@ -596,6 +689,7 @@ export function loadDemoDb(): DemoDatabase {
         createdAt: deserializeTimestamp(po.createdAt),
         updatedAt: deserializeTimestamp(po.updatedAt),
       })),
+      vendorQuotesByOrder: hydratedVendorQuotes,
       invoices: hydratedInvoices,
       settings: {
         ...parsed.settings,
@@ -637,6 +731,15 @@ export function saveDemoDb(dbData: DemoDatabase): void {
         createdAt: serializeTimestamp(po.createdAt),
         updatedAt: serializeTimestamp(po.updatedAt),
       })),
+      vendorQuotesByOrder: Object.fromEntries(
+        Object.entries(dbData.vendorQuotesByOrder || {}).map(([oid, list]) => [
+          oid,
+          (list || []).map((q) => ({
+            ...q,
+            createdAt: serializeTimestamp(q.createdAt),
+          })),
+        ])
+      ),
       invoices: (dbData.invoices || []).map((inv) => ({
         ...inv,
         createdAt: serializeTimestamp(inv.createdAt),
